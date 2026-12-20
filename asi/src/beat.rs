@@ -579,10 +579,11 @@ unsafe fn capture_with(player: Player, mode: PlayerMode, pid: u32, proc_h: usize
     let mut client = loopback_client(pid)?;
     let mut picked = None;
     let mut refused = Vec::new();
-    // shortcut: the other players ask for stereo first (v0.3.3's 7.1 first stuttered Spotifast: packets 600 ms apart,
-    // underruns every ~1.7 s); upgrade when the 7.1 fix (#11, #19) is shown to be needed for them
+    // shortcut: the other players capture stereo in the game's own session, as before v0.3.3 (v0.3.3's 7.1 first, and
+    // then stereo in our own session, gave Spotifast packets 500-800 ms apart, underruns and static; before it the same
+    // capture had none); upgrade when the 7.1 fix (#11, #19) is shown to be needed for them
     let layouts = if player.is_spotify() { [(CH, MASK_7_1, true), (CH, MASK_7_1, false), (2, 0x3, true), (2, 0x3, false)] }
-                  else { [(2, 0x3, true), (2, 0x3, false), (CH, MASK_7_1, true), (CH, MASK_7_1, false)] };
+                  else { [(2, 0x3, false), (2, 0x3, true), (CH, MASK_7_1, false), (CH, MASK_7_1, true)] };
     for (k, (c, mask, own)) in layouts.into_iter().enumerate() {
         if k > 0 { client = loopback_client(pid)?; }
         match init_capture(&client, &float_format(c as u16, mask), own.then_some(&CAPTURE_SESSION)) {
