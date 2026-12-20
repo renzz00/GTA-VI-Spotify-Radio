@@ -630,6 +630,21 @@ pub(crate) fn toml_string(toml: &str, key: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    /// How long one capture-loop look at the players takes (beat.rs runs it every 500 ms on the capture thread):
+    /// `cargo test --release resolve_cost -- --ignored --nocapture` with a player running.
+    #[test]
+    #[ignore = "needs a player running"]
+    fn resolve_cost() {
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+            for _ in 0..10 {
+                let t = std::time::Instant::now();
+                let r = resolve_audio_target(PlayerMode::Auto, None, false);
+                println!("{:?} ms -> {:?}", t.elapsed().as_millis(), r.map(|t| (t.player, t.pid)));
+            }
+        }
+    }
+
     use super::*;
 
     #[test]

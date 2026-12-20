@@ -569,6 +569,42 @@ unsafe fn init_capture(client: &IAudioClient, f: &WAVEFORMATEXTENSIBLE, session:
         2_000_000, 0, &f.Format, session.map(|g| g as *const GUID))
 }
 
+/// The capture's look at the players (is there another to switch to, did the audio session move) on a thread of its own:
+/// one look takes about 300 ms here (2026-12-20), and on the capture thread every 500 ms it let the capture's buffer
+/// run over: packets 800 ms apart, underruns, static.
+struct Lookout {
+    stop: Arc<AtomicBool>,
+    signal: Arc<AtomicBool>, // the capture has had sound in the last 2 s
+    latest: Arc<Mutex<Option<Option<crate::player::AudioTarget>>>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Lookout {
+    fn start(mode: PlayerMode, pid: u32) -> Self {
+        let (stop, signal, latest) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(None)));
+        let (s, g, l) = (stop.clone(), signal.clone(), latest.clone());
+        let thread = std::thread::Builder::new().name("vi_radio players".into()).spawn(move || unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            while !s.load(Ordering::SeqCst) {
+                let found = crate::player::resolve_audio_target(mode, Some(pid), g.load(Ordering::Relaxed));
+                if let Ok(mut l) = l.lock() { *l = Some(found); }
+                for _ in 0..10 { if s.load(Ordering::SeqCst) { break; } std::thread::sleep(Duration::from_millis(50)); }
+            }
+            CoUninitialize();
+        }).ok();
+        Self { stop, signal, latest, thread }
+    }
+    /// The newest look not seen yet (None: none since the last call).
+    fn take(&self) -> Option<Option<crate::player::AudioTarget>> { self.latest.lock().ok()?.take() }
+}
+
+impl Drop for Lookout {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(h) = self.thread.take() { let _ = h.join(); }
+    }
+}
+
 /// A refused own session or 7.1 layout was logged (once per game).
 static INIT_SAID: AtomicBool = AtomicBool::new(false);
 
@@ -610,17 +646,16 @@ unsafe fn capture_with(player: Player, mode: PlayerMode, pid: u32, proc_h: usize
     let mut around = Around::new(crate::inject::capture_gain(), crate::inject::volume_gen());
     let mut levels = ChannelLevels::new(ch);
     let mut center_said = false;
-    let mut last_switch_check = Instant::now();
+    let lookout = Lookout::start(mode, pid);
     let mut last_signal: Option<Instant> = None;
     while !STOP.load(Ordering::SeqCst) {
         if proc_h != 0 && WaitForSingleObject(proc_h as _, 0) == WAIT_OBJECT_0 {
             log(&format!("beat: {} pid {pid} exited", player.display_name()));
             break;
         }
-        if last_switch_check.elapsed() >= Duration::from_millis(500) {
-            last_switch_check = Instant::now();
-            let has_signal = last_signal.is_some_and(|t| t.elapsed() < Duration::from_secs(2));
-            match crate::player::resolve_audio_target(mode, Some(pid), has_signal) {
+        lookout.signal.store(last_signal.is_some_and(|t| t.elapsed() < Duration::from_secs(2)), Ordering::Relaxed);
+        if let Some(found) = lookout.take() {
+            match found {
                 Some(next) if next.player != player => {
                     log(&format!("beat: {} detected; switching audio capture from {}", next.player.display_name(), player.display_name()));
                     break;
