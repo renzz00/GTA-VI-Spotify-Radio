@@ -214,6 +214,13 @@ pub static SKIPS: AtomicU64 = AtomicU64::new(0);
 pub static SPINS_LOST: AtomicU64 = AtomicU64::new(0);
 pub static GATED: AtomicU64 = AtomicU64::new(0);
 pub static DISCONTINUITIES: AtomicU64 = AtomicU64::new(0);
+/// Our station's output since the last stats(): sum of squares (in 1e-9), frames, peak (f32 bits) and samples the
+/// limiter turned down. After the DSP and volume_db, before the carrier's headroom (the game takes that back off):
+/// what the game then plays at the level of its own songs' files (a -14 LUFS song captured at -15.3 dBFS RMS, 2026-12-20).
+static OUT_SQ: AtomicU64 = AtomicU64::new(0);
+static OUT_FRAMES: AtomicU64 = AtomicU64::new(0);
+static OUT_PEAK: AtomicU32 = AtomicU32::new(0);
+static OUT_LIMITED: AtomicU64 = AtomicU64::new(0);
 
 /// Diagnostics for "louder for half a second, mid-song" (2026-12-12): more than one wave player of our station in one
 /// mixer tick. Each gets the same block, so the copies add up (in step: +6 dB for two at one level); vi_radio.log had
@@ -514,6 +521,12 @@ unsafe fn build(blk: &mut [f32; FRAMES * 3]) {
             pos += step;
         }
         m.dsp.flush_denormals();
+        let (mut sq, mut pk) = (0f64, 0f32);
+        for k in 0..FRAMES { let (a, b) = (blk[k], blk[FRAMES + k]); sq += (a * a + b * b) as f64 * 0.5; pk = pk.max(a.abs()).max(b.abs()); }
+        OUT_SQ.fetch_add((sq * 1e9) as u64, Ordering::Relaxed);
+        OUT_FRAMES.fetch_add(FRAMES as u64, Ordering::Relaxed);
+        OUT_PEAK.fetch_max(pk.to_bits(), Ordering::Relaxed); // positive f32s order as their bits
+        OUT_LIMITED.fetch_add(std::mem::take(&mut m.dsp.limited) as u64, Ordering::Relaxed);
         let adv = pos.floor() as u32;
         r = base_r.wrapping_add(adv);
         m.frac = pos - adv as f64;
@@ -714,7 +727,17 @@ pub fn stats() -> String {
         SKIPS.load(Ordering::Relaxed), SPINS_LOST.load(Ordering::Relaxed), GATED.load(Ordering::Relaxed),
         DISCONTINUITIES.load(Ordering::Relaxed),
         QUEUED.load(Ordering::Relaxed) as f64 * 1000.0 / SR, f(&RESAMPLE_RATE), f(&NORM_DB), OVERLAP_TICKS.load(Ordering::Relaxed),
-        OUT_OF_ORDER.load(Ordering::Relaxed), MUTED.load(Ordering::Relaxed))
+        OUT_OF_ORDER.load(Ordering::Relaxed), MUTED.load(Ordering::Relaxed)) + &out_stats()
+}
+
+/// The station's output since the last call (OUT_SQ): RMS and peak in dBFS, and how often the limiter acted.
+fn out_stats() -> String {
+    let n = OUT_FRAMES.swap(0, Ordering::Relaxed);
+    let (sq, pk, lim) = (OUT_SQ.swap(0, Ordering::Relaxed), f32::from_bits(OUT_PEAK.swap(0, Ordering::Relaxed)), OUT_LIMITED.swap(0, Ordering::Relaxed));
+    if n == 0 { return String::new(); }
+    let db = |x: f64| if x > 0.0 { format!("{:.1}", 20.0 * x.log10()) } else { "silent".into() };
+    format!("; out {} dBFS RMS, peak {} dBFS (volume_db in, carrier headroom not), limiter on {:.2}% of samples",
+        db((sq as f64 * 1e-9 / n as f64).sqrt()), db(pk as f64), lim as f64 * 100.0 / n as f64)
 }
 
 // ---- player's own output (runs on the link thread; COM initialized there) ----
@@ -1212,10 +1235,15 @@ mod tests {
             let mut pushed = 0u32;
             while pushed < PREROLL { push(Some(&chunk), 512, 100.0, false); pushed += 512; }
             let mut blk = [0.0f32; FRAMES * 3];
+            let _ = out_stats();
             build(&mut blk);
             build(&mut blk);
             let want = crate::dsp::soft_limit_stereo(0.95, 0.95).0 * 10f32.powf(6.0 / 20.0);
             assert!((blk[FRAMES - 1] - want).abs() < 1e-3, "got {}, want {want}", blk[FRAMES - 1]);
+            // the 30 s stats: the peak after volume_db, and the limiter counted (all but the first block's de-click
+            // fade-in from silence, 96 frames, is over its threshold)
+            let st = out_stats();
+            assert!(st.contains(&format!("peak {:.1} dBFS", 20.0 * want.log10())) && st.contains("limiter on 85."), "{st}");
             set_volume_db(0.0);
             FEED.store(false, Ordering::SeqCst);
         }

@@ -187,6 +187,8 @@ pub struct CarDsp {
     pre_gain: f32,
     ramp_len: usize,
     ramp_pos: usize,
+    /// samples the limiter turned down since the mixer last took the count (inject.rs's 30 s stats)
+    pub limited: u32,
 }
 
 impl CarDsp {
@@ -199,6 +201,7 @@ impl CarDsp {
             pre_gain: 1.0,
             ramp_len: 0,
             ramp_pos: 0,
+            limited: 0,
         }
     }
 
@@ -213,6 +216,7 @@ impl CarDsp {
             pre_gain: 10f32.powf((PRE_EQ_HEADROOM_DB / 20.0) as f32),
             ramp_len: (sr * RAMP_MS / 1000.0).round() as usize,
             ramp_pos: 0,
+            limited: 0,
         }
     }
 
@@ -233,6 +237,7 @@ impl CarDsp {
         }
 
         if self.limiter {
+            if l.abs().max(r.abs()) > LIMIT_THRESHOLD { self.limited = self.limited.wrapping_add(1); }
             (l, r) = soft_limit_stereo(l, r);
         }
 

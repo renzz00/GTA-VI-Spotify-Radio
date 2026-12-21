@@ -481,6 +481,11 @@ pub unsafe fn resolve_audio_target(
 
     let try_player = |player: Player, require_running_or_active_session: bool| -> Option<AudioTarget> {
         let ui_proc = find_proc(player.exe_name());
+        // Spotifast plays through its child soloist.exe: the root's process tree holds it, so the capture stays on the
+        // root (aiming at soloist's session restarted the capture, with a gap, each time it started playing)
+        if player == Player::Spotifast {
+            if let Some((pid, exe)) = ui_proc { return Some(AudioTarget { player, pid, exe, active: false, from_session: false, session_id: String::new() }); }
+        }
         let sessions = audio_sessions_with_pids(player, &pid_map);
         let has_active_session = sessions.iter().any(|s| s.active && s.pid != 0);
         if require_running_or_active_session && ui_proc.is_none() && !has_active_session {
