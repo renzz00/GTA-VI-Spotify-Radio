@@ -654,9 +654,13 @@ impl Link {
                     // not offered to Windows, but its command line does shuffle and repeat
                     sent = true;
                     match spotifast_press(ev.action) {
-                        Some((shuffle, repeat)) => {
-                            if let Some(r) = repeat { self.last_repeat = r; log(&format!("link: repeat -> {} ({src}, command line)", repeat_name(r))); }
-                            if let Some(sh) = shuffle { self.last_shuffle = sh; log(&format!("link: shuffle -> {} ({src}, command line)", if sh { "on" } else { "off" })); }
+                        Some((sh, r, took)) => {
+                            (self.last_shuffle, self.last_repeat) = (sh, r);
+                            let now = if ev.action == crate::pad::Action::CycleRepeat { format!("repeat {}", repeat_name(r)) }
+                                      else { format!("shuffle {}", if sh { "on" } else { "off" }) };
+                            if took { log(&format!("link: {now} ({src}, command line)")); }
+                            else { log(&format!("link: {what} ({src}): {pname} stayed at {now}; Spotify allows it on an album or playlist, not on what \
+                                                 plays now (a song's autoplay, say)")); }
                         }
                         None => log(&format!("link: {what} ({src}): {pname}'s command line refused (nothing playing?)")),
                     }
@@ -908,22 +912,32 @@ fn spotifast_modes() -> Option<(bool, MediaPlaybackAutoRepeatMode)> {
     parse_spotifast_modes(&spotifast_cli(&["now-playing", "--raw"])?)
 }
 
-/// A shuffle or repeat press for Spotifast: the new (shuffle, repeat) that was set, None when it did not work.
-fn spotifast_press(action: crate::pad::Action) -> Option<(Option<bool>, Option<MediaPlaybackAutoRepeatMode>)> {
+/// A shuffle or repeat press for Spotifast: what it reports after the command (shuffle, repeat) and whether that is
+/// what was asked; None when its command line does not answer. Its `repeat` says done (exit 0) also when it keeps repeat
+/// off, as Spotify does for some of what plays (2026-12-20: a song's autoplay, context `spotify:track:...`), so the
+/// read-back decides; a change shows in `now-playing` within about 0.1 s.
+fn spotifast_press(action: crate::pad::Action) -> Option<(bool, MediaPlaybackAutoRepeatMode, bool)> {
     let (shuffle, repeat) = spotifast_modes()?;
-    match action {
+    let want = match action {
         crate::pad::Action::ToggleShuffle => {
             spotifast_cli(&["shuffle", if shuffle { "off" } else { "on" }])?;
-            Some((Some(!shuffle), None))
+            (!shuffle, repeat)
         }
         crate::pad::Action::CycleRepeat => {
             let to = next_repeat(repeat);
             let arg = match to { MediaPlaybackAutoRepeatMode::List => "context", MediaPlaybackAutoRepeatMode::Track => "track", _ => "off" };
             spotifast_cli(&["repeat", arg])?;
-            Some((None, Some(to)))
+            (shuffle, to)
         }
-        _ => None,
+        _ => return None,
+    };
+    let mut got = (shuffle, repeat);
+    for _ in 0..3 {
+        std::thread::sleep(Duration::from_millis(150));
+        if let Some(m) = spotifast_modes() { got = m; }
+        if got == want { break; }
     }
+    Some((got.0, got.1, got == want))
 }
 
 /// The player offers repeat to Windows (its media session says so).
@@ -1101,6 +1115,18 @@ fn toml_value(toml: &str, key: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    /// A repeat press on the running Spotifast, read back (puts repeat back after):
+    /// `cargo test --release spotifast_repeat_live -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "needs Spotifast running"]
+    fn spotifast_repeat_live() {
+        let before = super::spotifast_modes().expect("Spotifast's command line");
+        let r = super::spotifast_press(crate::pad::Action::CycleRepeat);
+        println!("before {before:?}, after {r:?}");
+        let back = match before.1 { super::MediaPlaybackAutoRepeatMode::List => "context", super::MediaPlaybackAutoRepeatMode::Track => "track", _ => "off" };
+        let _ = super::spotifast_cli(&["repeat", back]);
+    }
+
     #[test]
     fn spotifast_modes_are_read_from_its_now_playing() {
         use super::{parse_spotifast_modes as p, MediaPlaybackAutoRepeatMode as M};
