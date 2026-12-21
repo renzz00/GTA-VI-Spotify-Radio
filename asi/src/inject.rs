@@ -976,7 +976,7 @@ impl Drop for SpotifyVolume {
             std::thread::sleep(Duration::from_secs(1));
             self.restore_now();
         }
-        if self.saved.is_some() { log("inject: Spotify volume not put back; closing the game window or the next game start does it (vi_radio_spotify_volume.txt has it)"); }
+        if self.saved.is_some() { log("inject: the player's volume not put back; closing the game window or the next game start does it (vi_radio_spotify_volume.txt has it)"); }
     }
 }
 

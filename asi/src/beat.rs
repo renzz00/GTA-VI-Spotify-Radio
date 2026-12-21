@@ -701,7 +701,7 @@ unsafe fn capture_with(player: Player, mode: PlayerMode, pid: u32, proc_h: usize
             if let Some(l) = level_line { log(&l); }
             if center && !center_said {
                 center_said = true;
-                log("beat: Spotify's audio has nothing in front left/right but has a center channel (a mono device?): the center goes to both sides");
+                log("beat: the player's audio has nothing in front left/right but has a center channel (a mono device?): the center goes to both sides");
             }
             dsp.push(&mono, qpc as f64 * 1e-7, discont);
             timing.work = timing.work.max(t_packet.elapsed());
@@ -790,7 +790,7 @@ impl Around {
         let heard = |v: &[f32], gain: f32| if v.is_empty() { "not measured".to_string() } else {
             mean(v).map_or("silent".to_string(), |m| format!("{:.1} dBFS", m + 20.0 * (gain as f64).log10()))
         };
-        format!("capture: Spotify's volume or the capture session's changed (capture gain x{from} -> x{to}): raw dBFS per second before [{}] after [{}] \
+        format!("capture: the player's volume or the capture session's changed (capture gain x{from} -> x{to}): raw dBFS per second before [{}] after [{}] \
             (the first after = the ramp); as heard: before {}, after {}; {change}", list(before), list(after),
             heard(before, *from), heard(tail, *to))
     }
@@ -838,7 +838,7 @@ impl ChannelLevels {
             let db = if ms > 0.0 { 10.0 * ms.log10() } else { f64::NEG_INFINITY };
             if db <= SILENT_DB as f64 { format!("{n} silent") } else { format!("{n} {db:.1} dBFS") }
         }).collect();
-        Some(format!("beat: Spotify's audio per channel over its first {LEVELS_S} s of sound (as heard): {}", list.join(", ")))
+        Some(format!("beat: the player's audio per channel over its first {LEVELS_S} s of sound (as heard): {}", list.join(", ")))
     }
 }
 

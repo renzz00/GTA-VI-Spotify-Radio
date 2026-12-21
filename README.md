@@ -14,6 +14,20 @@
 > Credit for those goes to their authors (IsraPerez98, Macovei Tudor, SrCapuchino, iamRJANO) and to c4k3ss for the mod itself.
 > Not tested by upstream; **auto-update is off by default here** (upstream's releases would replace this build), so update by hand.
 > Issues with this fork belong here, not upstream.
+>
+> What else this fork (version `0.3.3-fork`) changes:
+> * **Players:** Spotify, Spotifast, Apple Music and Deezer; `player = "auto"` follows the one that plays (Spotify, then
+>   Spotifast, then Apple Music, then Deezer when several do). Spotifast's audio is captured from its whole process tree.
+> * **Controls:** next, previous, play/pause, shuffle and repeat from the controller and the keyboard, with repeat and
+>   shuffle badges on the wheel icon; Spotifast's shuffle and repeat go through its command line.
+> * **Level:** the station plays as loud as the game's stations with the car-audio chain on (PR #15's chain took 3 dB
+>   off), and `volume_db` applies after the chain's limiter, so raising it is not squashed back down.
+> * **Smooth capture:** the look for players and audio sessions runs off the capture thread and process lists are
+>   cached for a second; on slow PCs it used to starve the capture (stutter, gaps, static).
+> * **Upstream v0.3.4-rc.1** (volume back when the game window closes, the fix for music cutting out #32, players
+>   without a Windows media session left alone #30), made to work with every player.
+> * **The log** says when Spotifast's own volume is under 100%, and every 30 s gives the station's output level
+>   (`out ... dBFS RMS, peak ... dBFS`) and how often the limiter acts.
 
 <p align="center">
   <a href="#features">Features</a> •
@@ -29,7 +43,7 @@
 
 ## Features
 
-* **A station on the wheel** - "Spotify", with its own icon, next to the game's stations
+* **A station on the wheel** - "Spotify" (or the player's name), with its own icon, next to the game's stations
 * **Through the game's audio** - Spotify plays from the car's speakers like any station, with the game's radio volume
   and the car's sound
 * **As loud as the game's stations** - the game sets every song to its own loudness target; your music is matched to
@@ -42,7 +56,8 @@
 * **Album cover (optional)** - the station's icon on the wheel can show the cover of the song that's playing
 * **Dances to the beat** - your character's in-car dance follows the real tempo of the song
 * **One file** - `vi_radio.asi`, loaded from your runtime's `mods` folder or through an .asi loader
-* **Updates itself** - new releases download in the background and load at the next game start (from v0.2.0 on)
+* **Updates itself** - upstream: new releases download in the background and load at the next game start (from
+  v0.2.0 on). Not this fork: see Updates below
 
 ## Screenshots
 
@@ -104,15 +119,14 @@ measured while it plays instead: then it settles within a few seconds the first 
 Streamed songs are never changed. In `vi_radio.toml`: `normalize_local_files = false` turns this off, and
 `local_files_lufs = -11` (Spotify's *Loud*) or `-19` (*Quiet*) matches another Spotify volume level.
 
-**Player selection:** by default (`player = "auto"` in `vi_radio.toml`), Spotify stays the default experience when
-Spotify is running, and the mod automatically switches to **Apple Music** (station name `"Apple Music"`, UWP Core Audio
-session capture/attenuation, SMTC metadata/cover art, and live -14 LUFS loudness matching) when `AppleMusic.exe` is
-running. To pin one app explicitly, set `player = "spotify"`, `"spotifast"`, `"apple_music"` or `"deezer"`.
+**Player selection:** by default (`player = "auto"` in `vi_radio.toml`) the station follows whichever of Spotify,
+Spotifast, Apple Music and Deezer is running, and takes its name ("Spotifast", "Apple Music", ...). Apple Music's songs
+are matched to -14 LUFS live. To pin one app, set `player = "spotify"`, `"spotifast"`, `"apple_music"` or `"deezer"`.
 
 With several of them running, `auto` follows the one that is playing; if more than one plays (or none), the first of
 Spotify, Spotifast, Apple Music, Deezer. Only Spotify has the all-artists list, local-file loudness matching and the volume
 slider diagnostics: the others show the artist Windows gives (Spotifast joins several with commas) and play as they are.
-Keep their own volume sliders at 100%.
+Keep their own volume sliders at 100% (at 85% Spotifast played about 10 dB quieter; the log says when it is below 100%).
 
 **Playback controls (`[controls]`):** while the game window is focused and our station is playing:
 * **Controller:** hold d-pad left (the radio wheel) and press **B** (next), **X** (previous), **Y** (play/pause), or
@@ -180,6 +194,9 @@ never replaced. Two settings in `vi_radio.toml` choose what happens:
 A version that was only just installed checks for updates once it has run a minute instead; then `ask` waits for the
 next game start, so no box comes up while you play.
 
+In this fork the updater never replaces the build, whatever these say: its version, `0.3.3-fork`, is not one the
+updater compares, so no upstream release counts as newer. Update by hand from this fork's releases.
+
 **Uninstall:** delete `vi_radio.asi`, any optional `icon_rgba.bin`, and the `vi_radio*` files it wrote next to them.
 
 **Something wrong?** [Open a bug report](../../issues/new?template=bug_report.yml) and attach `vi_radio.log` (next to
@@ -240,15 +257,22 @@ and tested by [vantajem](../../issues/21). We can't test it ourselves.
   each file once, with Windows' own decoders at background priority, to measure its loudness. Nothing is written to
   them.
 * **Your controller**, read-only: while the game window is in front it reads the buttons through XInput (Windows'
-  controller API) to see d-pad left + X / B. A DualSense or DualShock 4 is not an XInput device, so when no
-  XInput controller is connected it opens that pad's HID device (shared, read-only, USB or Bluetooth) and reads
-  its input reports for d-pad left + Circle / Square. Nothing is sent to the controller.
+  controller API) to see d-pad left + B / X / Y / LT / RT. A DualSense or DualShock 4 is not an XInput device, so when
+  no XInput controller is connected it opens that pad's HID device (shared, read-only, USB or Bluetooth) and reads
+  its input reports for d-pad left + Circle / Square / Triangle / L2 / R2. Nothing is sent to the controller.
+* **Your keyboard**, read-only: the `[controls]` hotkeys are read only while the game window is in front
+  (`keyboard_controls = false` turns them off).
+* **Spotifast's command line**: Spotifast does not offer shuffle and repeat to Windows, so while the station plays
+  Spotifast the mod runs `spotifast.exe now-playing --raw` every few seconds (its shuffle, repeat and volume) and
+  `spotifast.exe shuffle` / `repeat` when you press those controls. The other players are reached the same way as
+  Spotify below (Windows' media controls, the volume mixer, per-app capture).
 * **Spotify's mute**: muting Spotify in the volume mixer would silence it in the game too, so it is unmuted while the
   station plays and muted again afterwards.
 * **The internet, for updates only**: once per game start it asks GitHub's API for this repository's latest release
   (and, with `auto_update_rc` on, its list of recent releases) and, if there is a newer one, downloads its
   `vi_radio.asi` (or `vi_radio.dll`) from GitHub. Nothing else is fetched, and nothing is sent but a plain HTTPS
-  request (user agent `vi_radio/<version>`). Turned off with `auto_update = off` in `vi_radio.toml`.
+  request (user agent `vi_radio/<version>`). Turned off with `auto_update = off` in `vi_radio.toml` (the default in
+  this fork).
 * **A message box**, only with `auto_update = ask` (or `auto_update_rc = ask`) and only when an update is out: it
   asks at game start whether to update, and says when the update is in place.
 * **Files next to the DLL**: `vi_radio.log` (what it did; look here if something is off), `vi_radio_state.json`,
@@ -265,7 +289,8 @@ and tested by [vantajem](../../issues/21). We can't test it ourselves.
   minus that headroom (its songs are mastered so that this lands on -14 LUFS). The carrier's headroom would apply to
   your music too, so the DLL raises each block by it. Spotify normalizes to -14 LUFS as well, so they match. Local
   files, which Spotify doesn't normalize, are measured from the files themselves (or from the captured audio, if a
-  file can't be read) and turned down to -14 LUFS by the DLL.
+  file can't be read) and turned down to -14 LUFS by the DLL. In this fork the audio then goes through a 180 ms
+  drift-compensated buffer and the car-audio chain (`[audio]`), then `volume_db`, before the headroom raise.
 * **Song text:** the wheel's title and artist text lookups for this station, on any radio tuned to it, are answered
   with the current song.
 * **The icon:** a texture the DLL makes with the game's own texture function, put in place of an off-wheel station's
