@@ -467,9 +467,11 @@ unsafe fn build(blk: &mut [f32; FRAMES * 3]) {
         let norm_step = crate::loud::RAMP_DB_PER_S * FRAMES as f32 / SR as f32;
         let next = if want > cur { (cur + norm_step).min(want) } else { (cur - norm_step).max(want) };
         NORM_DB.store(next.to_bits(), Ordering::Relaxed);
+        // volume_db (GAIN) after the DSP: before it, the limiter (ceiling 0.98) took back most of a raise, and upstream
+        // applies it to what the game plays, where the carrier's headroom leaves room above full scale
         let g = f(&GAIN);
-        let g0 = g * 10f32.powf(cur / 20.0);
-        let dg = (g * 10f32.powf(next / 20.0) - g0) / FRAMES as f32;
+        let g0 = 10f32.powf(cur / 20.0);
+        let dg = (10f32.powf(next / 20.0) - g0) / FRAMES as f32;
 
         let base_r = r;
         let mut pos = m.frac;
@@ -488,6 +490,7 @@ unsafe fn build(blk: &mut [f32; FRAMES * 3]) {
             let l_in = crate::dsp::cubic_hermite(l0, l1, l2, l3, t) * gk;
             let r_in = crate::dsp::cubic_hermite(r0, r1, r2, r3, t) * gk;
             let (mut l, mut rr) = m.dsp.process(l_in, r_in);
+            (l, rr) = (l * g, rr * g);
             if m.fade_in > 0 {
                 let done = FADE_LEN - m.fade_in;
                 let env = 0.5 - 0.5 * (std::f32::consts::PI * done as f32 / FADE_LEN as f32).cos();
@@ -1070,9 +1073,13 @@ mod tests {
         );
     }
 
+    /// The mixer tests share the ring and the mixer's statics.
+    static MIXER_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn soft_fade_on_prime_and_underrun() {
         use super::*;
+        let _one = MIXER_TEST.lock().unwrap_or_else(|e| e.into_inner());
         unsafe {
             FEED.store(true, Ordering::SeqCst);
             COMP.store(1.0f32.to_bits(), Ordering::SeqCst);
@@ -1120,6 +1127,35 @@ mod tests {
             assert!(ub[FADE_LEN / 2] > 0.15 && ub[FADE_LEN / 2] < 0.35);
             assert!(ub[FADE_LEN - 1].abs() < 1e-4, "fade-out must end at zero, got {}", ub[FADE_LEN - 1]);
             assert_eq!(ub[FADE_LEN], 0.0);
+            FEED.store(false, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn volume_db_is_applied_after_the_limiter() {
+        use super::*;
+        let _one = MIXER_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        unsafe {
+            FEED.store(true, Ordering::SeqCst);
+            COMP.store(1.0f32.to_bits(), Ordering::SeqCst);
+            HOLD_UNTIL.store(0, Ordering::SeqCst);
+            set_volume_db(6.0);
+            NORM_DB.store(0, Ordering::SeqCst);
+            PRIMED.store(false, Ordering::SeqCst);
+            W.store(0, Ordering::SeqCst);
+            R.store(0, Ordering::SeqCst);
+            (*MIXER.0.get()).dsp = crate::dsp::CarDsp::bypassed(); // limiter on, no EQ
+            (*MIXER.0.get()).was_ok = false;
+            PUSH_STATE.lock().unwrap().reset();
+            let chunk = vec![0.95f32; 512 * 2]; // above the limiter's threshold
+            let mut pushed = 0u32;
+            while pushed < PREROLL { push(Some(&chunk), 512, 100.0, false); pushed += 512; }
+            let mut blk = [0.0f32; FRAMES * 3];
+            build(&mut blk);
+            build(&mut blk);
+            let want = crate::dsp::soft_limit_stereo(0.95, 0.95).0 * 10f32.powf(6.0 / 20.0);
+            assert!((blk[FRAMES - 1] - want).abs() < 1e-3, "got {}, want {want}", blk[FRAMES - 1]);
+            set_volume_db(0.0);
             FEED.store(false, Ordering::SeqCst);
         }
     }
