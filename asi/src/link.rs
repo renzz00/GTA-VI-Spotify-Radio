@@ -564,7 +564,7 @@ impl Link {
                 let (shuffle, repeat) = parse_spotifast_modes(&line).unwrap_or((false, MediaPlaybackAutoRepeatMode::None));
                 (self.last_shuffle, self.last_repeat) = (shuffle, repeat);
                 // its own volume is in what it puts out (the capture's x10000 only undoes our 0.0001): below 100% the
-                // station is quieter, ~10 dB at 85% (2026-12-20)
+                // station is quieter (a run at about 85% was 10 dB under an earlier one, 2026-12-20; not measured alone)
                 let vol = parse_spotifast_volume(&line);
                 if vol != self.spotifast_volume {
                     if let Some(v) = vol.filter(|v| *v < 100) { log(&format!("link: Spotifast's own volume is {v}%: the station plays quieter (keep it at 100%)")); }
