@@ -138,6 +138,7 @@ struct Link {
     next_cli_poll: Instant,         // Spotifast: its repeat mode is asked for again then (its command line)
     spotifast_volume: Option<u32>,  // Spotifast's own volume as last logged
     last_shuffle: bool,             // fallback shuffle state when SMTC does not expose IsShuffleActive
+    single_song: bool,              // Spotifast plays a single song and its autoplay: no repeat there (list badge)
     session: bool,                  // Spotify was in Windows' media controls at the last look (only then is it lowered)
     no_session_told: bool,          // the log said once that Spotify runs without a media session
     no_session_since: Option<Instant>, // our station on and no media session of Spotify since then
@@ -190,7 +191,7 @@ fn run() {
                        artists: crate::artists::Artists::new(), raw: (String::new(), String::new(), String::new(), -2), all: None, read_since: None,
                        next_read: Instant::now(), last_early: 0,
                        last_carrier: f32::NAN.to_bits(), last_sid: 0x10000, pause_on_start: true, continuous: false, start_check: None,
-                       was_playing: false, user_paused: false, last_shuffle: false, last_repeat: MediaPlaybackAutoRepeatMode::None, next_cli_poll: Instant::now(), spotifast_volume: None, session: false, no_session_told: false, no_session_since: None, loud, local: None, local_until: None,
+                       was_playing: false, user_paused: false, last_shuffle: false, single_song: false, last_repeat: MediaPlaybackAutoRepeatMode::None, next_cli_poll: Instant::now(), spotifast_volume: None, session: false, no_session_told: false, no_session_since: None, loud, local: None, local_until: None,
                        art: crate::art::Art::new(toml_bool(&toml, "album_art").unwrap_or(false)), diag: crate::diag::Diag::new() };
     l.pause_on_start = toml_bool(&toml, "pause_on_start").unwrap_or(true);
     if l.pause_on_start { l.start_check = Some(Instant::now() + START_CHECK); } else { log("link: pause_on_start = false: music playing outside the game is left alone"); }
@@ -407,6 +408,7 @@ impl Link {
                 self.local_until = None;
                 self.last_repeat = MediaPlaybackAutoRepeatMode::None;
                 self.last_shuffle = false;
+                self.single_song = false;
             }
             self.active_player = Some(player);
         }
@@ -603,6 +605,12 @@ impl Link {
                     if let Some(v) = vol.filter(|v| *v < 100) { log(&format!("link: Spotifast's own volume is {v}%: the station plays quieter (keep it at 100%)")); }
                     self.spotifast_volume = vol;
                 }
+                let single = spotifast_single_song();
+                if single != self.single_song {
+                    self.single_song = single;
+                    if single { log("link: Spotifast plays a single song and then its autoplay (started from search, say): Spotify keeps repeat \
+                                     off there (list badge); an album or playlist has it"); }
+                }
             }
         } else {
             let info = s.GetPlaybackInfo().ok();
@@ -796,7 +804,7 @@ impl Link {
             }
             let key = crate::loud::key(&title, &artist, &album);
             self.art.set_badge(match self.last_repeat { MediaPlaybackAutoRepeatMode::List => 1, MediaPlaybackAutoRepeatMode::Track => 2, _ => 0 }
-                | if self.last_shuffle { 4 } else { 0 });
+                | if self.last_shuffle { 4 } else { 0 } | if self.single_song && player == Player::Spotifast { 8 } else { 0 });
             self.art.tick(&props, &key);
             if player.is_apple_music() {
                 self.loud.tick_player(Player::AppleMusic, &key, &title, Some(true));
@@ -906,6 +914,20 @@ fn parse_spotifast_modes(line: &str) -> Option<(bool, MediaPlaybackAutoRepeatMod
 /// Spotifast's own volume (0..100) from its `now-playing --raw` line.
 fn parse_spotifast_volume(line: &str) -> Option<u32> {
     line.split('\t').nth(6)?.trim().parse().ok()
+}
+
+/// Spotifast plays a single song's context (a song started from search; its autoplay follows), where Spotify keeps
+/// repeat off: `last_context` in its session.json, which it rewrites as playback changes.
+/// shortcut: an undocumented file of Spotifast's (as in 0.18.0), upgrade when its command line tells the context
+fn spotifast_single_song() -> bool {
+    let Ok(dir) = std::env::var("LOCALAPPDATA") else { return false };
+    single_song_context(&std::fs::read_to_string(std::path::Path::new(&dir).join(r"paolino\spotifast\data\session.json")).unwrap_or_default())
+}
+
+fn single_song_context(session_json: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(session_json).ok()
+        .and_then(|v| v.get("last_context")?.as_str().map(|c| c.starts_with("spotify:track:")))
+        .unwrap_or(false)
 }
 
 fn spotifast_modes() -> Option<(bool, MediaPlaybackAutoRepeatMode)> {
@@ -1125,6 +1147,17 @@ mod tests {
         println!("before {before:?}, after {r:?}");
         let back = match before.1 { super::MediaPlaybackAutoRepeatMode::List => "context", super::MediaPlaybackAutoRepeatMode::Track => "track", _ => "off" };
         let _ = super::spotifast_cli(&["repeat", back]);
+    }
+
+    #[test]
+    fn a_song_started_alone_is_a_single_song_context() {
+        use super::single_song_context as s;
+        assert!(s(r#"{"repeat":"off","last_context":"spotify:track:4b2vimnjVc1V4MFwHZkKVZ","last_track":"spotify:track:6H40"}"#));
+        assert!(!s(r#"{"last_context":"spotify:album:1"}"#));
+        assert!(!s(r#"{"last_context":"spotify:playlist:1"}"#));
+        assert!(!s(r#"{"repeat":"off"}"#));
+        assert!(!s("not json"));
+        assert!(!s(""));
     }
 
     #[test]

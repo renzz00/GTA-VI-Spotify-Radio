@@ -205,13 +205,15 @@ fn compose(px: &[u8], badge: u8) -> (u64, Vec<u8>) {
     (hash(&out) ^ (badge as u64).wrapping_mul(0x9e3779b97f4a7c15), out)
 }
 
-/// The badges in the top-right corner, each a dark disc with a white symbol: repeat (a circular arrow, with a 1 in it for
-/// the song) on top, shuffle (two crossing arrows) under it, or at the top when repeat is off. `badge`: 0..=2 the repeat
-/// (0 off, 1 album, 2 song) plus 4 for shuffle. Drawn with 3x3 samples a pixel, so the edges are smooth.
+/// The badges in the top-right corner, each a dark disc with a white symbol, from the top: repeat (a circular arrow,
+/// with a 1 in it for the song), a list (a single song and its autoplay, where repeat is not offered: Spotifast), shuffle
+/// (two crossing arrows); each one moves up when one above it is off. `badge`: 0..=2 the repeat (0 off, 1 album,
+/// 2 song) plus 4 for shuffle plus 8 for the list. Drawn with 3x3 samples a pixel, so the edges are smooth.
 fn draw_badge(px: &mut [u8], badge: u8) {
     if px.len() != (SIDE * SIDE * 4) as usize { return; }
     let mut slot = 0;
     if badge & 3 != 0 { disc(px, slot, |q| repeat_glyph(q, badge & 3 == 2)); slot += 1; }
+    if badge & 8 != 0 { disc(px, slot, list_glyph); slot += 1; }
     if badge & 4 != 0 { disc(px, slot, shuffle_glyph); }
 }
 
@@ -269,6 +271,11 @@ fn repeat_glyph(q: (f32, f32), one: bool) -> bool {
     if (12.5..=17.5).contains(&d) && !(g0..=g1).contains(&a) || in_tri(q, &head) { return true; }
     one && ((-1.5..=2.0).contains(&q.0) && (-8.0..=8.0).contains(&q.1) || (-5.0..=5.5).contains(&q.0) && (6.5..=8.5).contains(&q.1)
         || in_tri(q, &[(-1.5, -8.5), (-1.5, -2.5), (-6.5, -2.5)]))
+}
+
+/// A list: three rows, each a dot on the left and a line to its right.
+fn list_glyph(q: (f32, f32)) -> bool {
+    [-9.0f32, 0.0, 9.0].iter().any(|&y| (q.0 + 11.0).hypot(q.1 - y) <= 3.0 || (-5.0..=13.0).contains(&q.0) && (q.1 - y).abs() <= 2.2)
 }
 
 /// Two arrows crossing, from the left to the right, one going up and one going down.
@@ -337,6 +344,17 @@ mod tests {
         let at = |p: &[u8], x: u32, y: u32| p[((y * SIDE + x) * 4) as usize];
         assert!(at(&all[3].1, SIDE - 32, 10) < 100 && at(&all[4].1, SIDE - 32, 10) < 100); // the top disc: dark
         assert!(at(&all[4].1, SIDE - 32, 10 + 56) < 100 && at(&all[1].1, SIDE - 32, 10 + 56) == 128); // the second: only with both
+    }
+
+    #[test]
+    fn the_list_badge_takes_the_free_slot() {
+        let plain = vec![128u8; (SIDE * SIDE * 4) as usize];
+        let at = |p: &[u8], x: u32, y: u32| p[((y * SIDE + x) * 4) as usize];
+        let (list, list_shuffle, shuffle) = (compose(&plain, 8).1, compose(&plain, 12).1, compose(&plain, 4).1);
+        assert!(at(&list, SIDE - 32, 10) < 100 && at(&list, SIDE - 32, 10 + 56) == 128, "alone: at the top");
+        assert!(at(&list_shuffle, SIDE - 32, 10 + 56) < 100, "with shuffle: shuffle under it");
+        assert_ne!(list, shuffle);
+        assert_ne!(compose(&plain, 8).0, compose(&plain, 4).0);
     }
 
     #[test]
