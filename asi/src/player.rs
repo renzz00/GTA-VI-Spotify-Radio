@@ -582,7 +582,19 @@ fn find_root(procs: &[(u32, u32)]) -> Option<u32> {
         .map(|(p, _)| *p)
 }
 
+/// The running processes (exe, pid, parent pid), at most SNAP_AGE old. One snapshot took 160 ms on a player's PC
+/// (2026-12-20), and the link thread and the capture's lookout ask for one several times a second.
 fn snapshot_processes() -> Vec<(String, u32, u32)> {
+    static SNAP: std::sync::Mutex<Option<(std::time::Instant, Vec<(String, u32, u32)>)>> = std::sync::Mutex::new(None);
+    const SNAP_AGE: std::time::Duration = std::time::Duration::from_secs(1);
+    let Ok(mut c) = SNAP.lock() else { return snapshot_now() };
+    if let Some((at, v)) = c.as_ref() { if at.elapsed() < SNAP_AGE { return v.clone(); } }
+    let v = snapshot_now();
+    *c = Some((std::time::Instant::now(), v.clone()));
+    v
+}
+
+fn snapshot_now() -> Vec<(String, u32, u32)> {
     let mut out = Vec::new();
     unsafe {
         let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -641,6 +653,10 @@ mod tests {
                 let t = std::time::Instant::now();
                 let r = resolve_audio_target(PlayerMode::Auto, None, false);
                 println!("{:?} ms -> {:?}", t.elapsed().as_millis(), r.map(|t| (t.player, t.pid)));
+                let t = std::time::Instant::now(); let _ = snapshot_now(); let sp = t.elapsed().as_millis();
+                let t = std::time::Instant::now(); let _ = running(PlayerMode::Auto); let ru = t.elapsed().as_millis();
+                let t = std::time::Instant::now(); let n = audio_sessions(Player::Spotifast).len(); let au = t.elapsed().as_millis();
+                println!("  snapshot {sp} ms, running {ru} ms, audio_sessions(Spotifast) {au} ms ({n})");
             }
         }
     }

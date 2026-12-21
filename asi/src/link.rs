@@ -133,6 +133,7 @@ struct Link {
     user_paused: bool,              // explicitly paused via Play/Pause shortcut while tuned to our station
     last_repeat: MediaPlaybackAutoRepeatMode, // fallback repeat state when SMTC does not expose AutoRepeatMode
     next_cli_poll: Instant,         // Spotifast: its repeat mode is asked for again then (its command line)
+    spotifast_volume: Option<u32>,  // Spotifast's own volume as last logged
     last_shuffle: bool,             // fallback shuffle state when SMTC does not expose IsShuffleActive
     loud: crate::loud::Loud,        // local files at the loudness of streamed songs
     local: Option<bool>,            // the song is a local file (None: not known yet)
@@ -183,7 +184,7 @@ fn run() {
                        artists: crate::artists::Artists::new(), raw: (String::new(), String::new(), String::new(), -2), all: None, read_since: None,
                        next_read: Instant::now(), last_early: 0,
                        last_carrier: f32::NAN.to_bits(), last_sid: 0x10000, pause_on_start: true, continuous: false, start_check: None,
-                       was_playing: false, user_paused: false, last_shuffle: false, last_repeat: MediaPlaybackAutoRepeatMode::None, next_cli_poll: Instant::now(), loud, local: None, local_until: None,
+                       was_playing: false, user_paused: false, last_shuffle: false, last_repeat: MediaPlaybackAutoRepeatMode::None, next_cli_poll: Instant::now(), spotifast_volume: None, loud, local: None, local_until: None,
                        art: crate::art::Art::new(toml_bool(&toml, "album_art").unwrap_or(false)), diag: crate::diag::Diag::new() };
     l.pause_on_start = toml_bool(&toml, "pause_on_start").unwrap_or(true);
     if l.pause_on_start { l.start_check = Some(Instant::now() + START_CHECK); } else { log("link: pause_on_start = false: music playing outside the game is left alone"); }
@@ -559,8 +560,16 @@ impl Link {
             // Spotifast keeps them from Windows: asked of its command line, now and then, while the station plays
             if want && Instant::now() >= self.next_cli_poll {
                 self.next_cli_poll = Instant::now() + Duration::from_secs(3);
-                let (shuffle, repeat) = spotifast_modes().unwrap_or((false, MediaPlaybackAutoRepeatMode::None));
+                let line = spotifast_cli(&["now-playing", "--raw"]).unwrap_or_default();
+                let (shuffle, repeat) = parse_spotifast_modes(&line).unwrap_or((false, MediaPlaybackAutoRepeatMode::None));
                 (self.last_shuffle, self.last_repeat) = (shuffle, repeat);
+                // its own volume is in what it puts out (the capture's x10000 only undoes our 0.0001): below 100% the
+                // station is quieter, ~10 dB at 85% (2026-12-20)
+                let vol = parse_spotifast_volume(&line);
+                if vol != self.spotifast_volume {
+                    if let Some(v) = vol.filter(|v| *v < 100) { log(&format!("link: Spotifast's own volume is {v}%: the station plays quieter (keep it at 100%)")); }
+                    self.spotifast_volume = vol;
+                }
             }
         } else {
             let info = s.GetPlaybackInfo().ok();
@@ -856,6 +865,11 @@ fn parse_spotifast_modes(line: &str) -> Option<(bool, MediaPlaybackAutoRepeatMod
     Some((*f.get(7)? == "on", repeat))
 }
 
+/// Spotifast's own volume (0..100) from its `now-playing --raw` line.
+fn parse_spotifast_volume(line: &str) -> Option<u32> {
+    line.split('\t').nth(6)?.trim().parse().ok()
+}
+
 fn spotifast_modes() -> Option<(bool, MediaPlaybackAutoRepeatMode)> {
     parse_spotifast_modes(&spotifast_cli(&["now-playing", "--raw"])?)
 }
@@ -1060,6 +1074,8 @@ mod tests {
         assert_eq!(p("paused\tS\tB\tA\t0\t1\t50\toff\tcontext\t\tno\t"), Some((false, M::List)));
         assert_eq!(p("paused\tS\tB\tA\t0\t1\t50\toff\toff\t\tno\t"), Some((false, M::None)));
         assert_eq!(p("nothing playing"), None);
+        assert_eq!(super::parse_spotifast_volume("paused\tS\tB\tA\t0\t1\t85\toff\toff\t\tno\t"), Some(85));
+        assert_eq!(super::parse_spotifast_volume("nothing playing"), None);
     }
 
     #[test]

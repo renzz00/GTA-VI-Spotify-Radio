@@ -570,8 +570,9 @@ unsafe fn init_capture(client: &IAudioClient, f: &WAVEFORMATEXTENSIBLE, session:
 }
 
 /// The capture's look at the players (is there another to switch to, did the audio session move) on a thread of its own:
-/// one look takes about 300 ms here (2026-12-20), and on the capture thread every 500 ms it let the capture's buffer
-/// run over: packets 800 ms apart, underruns, static.
+/// a look took about 330 ms on a player's PC (2026-12-20; a process snapshot alone 160 ms, now cached for 1 s in
+/// player.rs, but the look that refreshes it still pays), and on the capture thread every 500 ms it let the capture's
+/// buffer run over: packets 800 ms apart, underruns, static.
 struct Lookout {
     stop: Arc<AtomicBool>,
     signal: Arc<AtomicBool>, // the capture has had sound in the last 2 s
@@ -615,12 +616,7 @@ unsafe fn capture_with(player: Player, mode: PlayerMode, pid: u32, proc_h: usize
     let mut client = loopback_client(pid)?;
     let mut picked = None;
     let mut refused = Vec::new();
-    // shortcut: the other players capture stereo in the game's own session, as before v0.3.3 (v0.3.3's 7.1 first, and
-    // then stereo in our own session, gave Spotifast packets 500-800 ms apart, underruns and static; before it the same
-    // capture had none); upgrade when the 7.1 fix (#11, #19) is shown to be needed for them
-    let layouts = if player.is_spotify() { [(CH, MASK_7_1, true), (CH, MASK_7_1, false), (2, 0x3, true), (2, 0x3, false)] }
-                  else { [(2, 0x3, false), (2, 0x3, true), (CH, MASK_7_1, false), (CH, MASK_7_1, true)] };
-    for (k, (c, mask, own)) in layouts.into_iter().enumerate() {
+    for (k, (c, mask, own)) in [(CH, MASK_7_1, true), (CH, MASK_7_1, false), (2, 0x3, true), (2, 0x3, false)].into_iter().enumerate() {
         if k > 0 { client = loopback_client(pid)?; }
         match init_capture(&client, &float_format(c as u16, mask), own.then_some(&CAPTURE_SESSION)) {
             Ok(()) => { picked = Some((c, own)); break; }
