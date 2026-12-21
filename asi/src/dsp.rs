@@ -14,7 +14,9 @@ use std::f64::consts::PI;
 pub const DEFAULT_BASS_BOOST_DB: f64 = 2.5;
 pub const DEFAULT_TREBLE_BOOST_DB: f64 = 1.0;
 pub const DEFAULT_STEREO_WIDTH: f32 = 1.05;
-pub const PRE_EQ_HEADROOM_DB: f64 = -3.0;
+/// None: at -3 dB (PR #15) the station played 3 dB under the game's stations, which upstream's loudness match puts it
+/// level with; the limiter catches what the boosts push over.
+pub const PRE_EQ_HEADROOM_DB: f64 = 0.0;
 pub const RAMP_MS: f64 = 20.0;
 pub const BASS_FREQ_HZ: f64 = 95.0;
 pub const TREBLE_FREQ_HZ: f64 = 8000.0;
@@ -353,7 +355,7 @@ mod tests {
         let bass_db = measure_rms_db(CarDsp::from_config(cfg, 48000.0), 40.0, 0.2);
         let mid_db = measure_rms_db(CarDsp::from_config(cfg, 48000.0), 1000.0, 0.2);
         let high_db = measure_rms_db(CarDsp::from_config(cfg, 48000.0), 15000.0, 0.2);
-        assert!((mid_db - PRE_EQ_HEADROOM_DB).abs() < 0.2, "1 kHz should match -3.0 dB headroom, got {mid_db:.2} dB");
+        assert!((mid_db - PRE_EQ_HEADROOM_DB).abs() < 0.2, "1 kHz should match the pre-EQ headroom, got {mid_db:.2} dB");
         assert!((bass_db - (PRE_EQ_HEADROOM_DB + 2.5)).abs() < 0.4, "40 Hz bass gain was {bass_db:.2} dB");
         assert!((high_db - (PRE_EQ_HEADROOM_DB + 1.0)).abs() < 0.3, "15 kHz treble gain was {high_db:.2} dB");
 
@@ -369,7 +371,8 @@ mod tests {
         }
         assert!(peak < LIMIT_CEILING, "0 dBFS 40 Hz peak exceeded ceiling: {peak}");
         let fs_db = measure_rms_db(CarDsp::from_config(AudioConfig::default(), 48000.0), 40.0, 1.0);
-        assert!(fs_db > -1.5 && fs_db < 0.0, "0 dBFS 40 Hz RMS gain unexpected: {fs_db:.2} dB");
+        // the limiter holds the peak (above); the RMS of the held sine stays under the bass boost it got
+        assert!(fs_db > -1.5 && fs_db < 2.5, "0 dBFS 40 Hz RMS gain unexpected: {fs_db:.2} dB");
     }
 
     #[test]

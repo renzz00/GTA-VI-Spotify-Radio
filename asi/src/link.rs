@@ -12,8 +12,8 @@
 //!   GRACE, so a short gap (the game briefly not playing it, scrolling away and back on the wheel) is bridged and
 //!   coming back is instant; then it is paused and its volume put back. The game state is checked every 50 ms.
 //! - `continuous_playback = true` in vi_radio.toml (issue #20): once the station has played, Spotify never pauses for
-//!   leaving it; it plays on lowered (heard nowhere) like a live station, until the game exits. The exit guard
-//!   (inject.rs) pauses it then, before its volume comes back, unless it is to be handed back playing (below).
+//!   leaving it; it plays on lowered (heard nowhere) like a live station, until the game window is closed. Then
+//!   close.rs pauses it and puts its volume back, unless it is to be handed back playing (below).
 //! - Spotify already playing on the PC when the game world loads: paused once (`pause_on_start`, the default), so it
 //!   only plays through the station. With `pause_on_start = false` in vi_radio.toml it is left alone, and a Spotify
 //!   that was playing before the station took it is handed back playing (after HANDBACK_GRACE) when the player leaves.
@@ -40,6 +40,8 @@ static STOP: AtomicBool = AtomicBool::new(false);
 const GRACE: Duration = Duration::from_secs(5);
 /// Same, for a Spotify handed back playing (pause_on_start = false): shorter, or leaving the car would be GRACE of silence.
 const HANDBACK_GRACE: Duration = Duration::from_secs(2);
+/// Our station on this long with Spotify running but not in Windows' media controls: the log says why it does not play.
+const NO_SESSION_TELL: Duration = Duration::from_secs(20);
 /// pause_on_start: only a Spotify seen playing this soon after the link starts (the world just loaded) is paused.
 const START_CHECK: Duration = Duration::from_secs(15);
 static THREAD: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
@@ -67,6 +69,7 @@ pub unsafe extern "system" fn vi_link_stop(_: *const u64) -> u32 {
     }
     std::thread::sleep(Duration::from_millis(100)); // its last instructions after clearing RUNNING
     if !crate::update::stop() { return 1; }
+    if !crate::close::stop() { return 1; }
     if !crate::files::stop() { return 1; }
     if !crate::pad::stop() { return 1; }
     if !crate::beat::stop() { return 1; }
@@ -135,6 +138,9 @@ struct Link {
     next_cli_poll: Instant,         // Spotifast: its repeat mode is asked for again then (its command line)
     spotifast_volume: Option<u32>,  // Spotifast's own volume as last logged
     last_shuffle: bool,             // fallback shuffle state when SMTC does not expose IsShuffleActive
+    session: bool,                  // Spotify was in Windows' media controls at the last look (only then is it lowered)
+    no_session_told: bool,          // the log said once that Spotify runs without a media session
+    no_session_since: Option<Instant>, // our station on and no media session of Spotify since then
     loud: crate::loud::Loud,        // local files at the loudness of streamed songs
     local: Option<bool>,            // the song is a local file (None: not known yet)
     local_until: Option<Instant>,   // look for a local file's bar until then
@@ -184,7 +190,7 @@ fn run() {
                        artists: crate::artists::Artists::new(), raw: (String::new(), String::new(), String::new(), -2), all: None, read_since: None,
                        next_read: Instant::now(), last_early: 0,
                        last_carrier: f32::NAN.to_bits(), last_sid: 0x10000, pause_on_start: true, continuous: false, start_check: None,
-                       was_playing: false, user_paused: false, last_shuffle: false, last_repeat: MediaPlaybackAutoRepeatMode::None, next_cli_poll: Instant::now(), spotifast_volume: None, loud, local: None, local_until: None,
+                       was_playing: false, user_paused: false, last_shuffle: false, last_repeat: MediaPlaybackAutoRepeatMode::None, next_cli_poll: Instant::now(), spotifast_volume: None, session: false, no_session_told: false, no_session_since: None, loud, local: None, local_until: None,
                        art: crate::art::Art::new(toml_bool(&toml, "album_art").unwrap_or(false)), diag: crate::diag::Diag::new() };
     l.pause_on_start = toml_bool(&toml, "pause_on_start").unwrap_or(true);
     if l.pause_on_start { l.start_check = Some(Instant::now() + START_CHECK); } else { log("link: pause_on_start = false: music playing outside the game is left alone"); }
@@ -349,7 +355,7 @@ fn want_now() -> bool {
     let (now, prev) = (uptime_ms(), TICK_AT_MS.load(Ordering::Relaxed));
     let own_at = own_credit(by_radio || wheel_ours, other || away, plays, OWN_AT_MS.load(Ordering::Relaxed), prev, now);
     let own = own_alive(own_at, prev, now);
-    by_radio || game_counts(plays, own, WORLD_RADIOS.load(Ordering::Relaxed))
+    (by_radio || game_counts(plays, own, WORLD_RADIOS.load(Ordering::Relaxed))) && !crate::close::closing()
 }
 
 impl Link {
@@ -452,9 +458,10 @@ impl Link {
         TICK_AT_MS.store(now, Ordering::Relaxed);
         let own = plays && own_alive(own_at, prev, now);
         let by_game = game_counts(plays, own, WORLD_RADIOS.load(Ordering::Relaxed));
-        let want = by_radio || by_game;
+        // the game window is closing (close.rs): the station is over, the player is neither lowered nor asked to play,
+        // and if it plays for the station it is paused below, without the grace
+        let want = (by_radio || by_game) && !crate::close::closing();
         if !want { self.user_paused = false; }
-        let events = crate::pad::take(); // controller/keyboard playback actions (pad.rs): acted on below, or dropped
         // Resolve the target player (in `auto`, the running one that plays: Spotify first when several do, or none).
         let target_player = match self.mode {
             PlayerMode::AppleMusic => Some(Player::AppleMusic),
@@ -471,14 +478,16 @@ impl Link {
         // just left our station: app plays on, lowered (only through the game; without the hook it would be heard)
         let grace_len = if self.was_playing && !self.pause_on_start { HANDBACK_GRACE } else { GRACE };
         // continuous_playback: the grace never ends (only a capture that can no longer feed the game, !inj, ends it)
-        let grace = inj && !want && self.ours_playing
+        let grace = inj && self.session && !crate::close::closing() && !want && self.ours_playing
             && (self.continuous || self.left_at.map(|t| t.elapsed() < grace_len).unwrap_or(false));
         self.last_want = want;
         WANTED.store(want || grace, Ordering::Relaxed); // songs.rs: the station's song text follows what it plays
         // item 3: the player's audio through the game while our station plays (lowers / restores its own output)
         // hand_back as it will be once this tick has looked at the player (below): a new take decides it from the last look
         let hand_back = !self.pause_on_start && if want && !self.ours_playing { self.last_playing } else { self.was_playing };
-        self.vol.tick(active, want && inj && !self.user_paused, grace, self.last_playing, hand_back);
+        // only with the player in Windows' media controls (#30): without them nothing can play it for the station, and
+        // lowered it would only be silent on the PC too
+        self.vol.tick(active, want && inj && !self.user_paused && self.session, grace, self.last_playing, hand_back);
         if self.files_started {
             self.loud.file_measured(crate::files::take_done()); // local files measured from their files (files.rs)
         }
@@ -540,7 +549,31 @@ impl Link {
             }
         };
         if let Some(p) = player { self.set_active_player(r, p); }
+        let appeared = !self.session && session.is_some();
+        self.session = session.is_some();
+        if self.session { self.no_session_since = None; }
+        // This tick's volume step ran without the newly appeared session. Keep controller presses queued until the
+        // next tick lowers it before any play or skip request. Wanting the station also finishes the startup check.
+        if appeared && want { self.start_check = None; return Ok(()); }
+        let events = crate::pad::take(); // controller/keyboard playback actions (pad.rs): acted on below, or dropped
         let (Some(player), Some(s)) = (player, session) else {
+            // the player running but not in Windows' media controls: the station can neither play it nor show its
+            // songs. One that has played nothing since it started is often not there yet (it shows up with its first
+            // song); a Spotify that never does has "Show desktop overlay when using media keys" off (#30). Said once,
+            // after a while on our station, and only if it runs (looked up again every NO_SESSION_TELL)
+            if !want { self.no_session_since = None; }
+            else if let Some(p) = player.filter(|_| !self.no_session_told) {
+                let since = *self.no_session_since.get_or_insert_with(Instant::now);
+                if since.elapsed() >= NO_SESSION_TELL {
+                    if crate::player::pids_for(p).is_empty() { self.no_session_since = Some(Instant::now()); }
+                    else {
+                        self.no_session_told = true;
+                        let hint = if p.is_spotify() { "; if that does not help, turn on Settings > Display > \"Show desktop overlay when using media keys\" in Spotify" } else { "" };
+                        log(&format!("link: {} is running but has not shown up in Windows' media controls, so the station cannot play \
+                             it (it is left alone). Play a song in it once{hint}", p.display_name()));
+                    }
+                }
+            }
             let waiting = match self.mode {
                 PlayerMode::Auto => target_player.map(Player::display_name).unwrap_or(PlayerMode::Auto.label()),
                 m => m.label(),
@@ -719,7 +752,8 @@ impl Link {
         // the station takes the player: was it already playing? (pause_on_start = false hands it back so)
         if want && !self.ours_playing && !self.user_paused { self.was_playing = playing; }
         if want && playing { self.user_paused = false; self.ours_playing = true; }
-        if want && !playing && !self.user_paused {
+        // closing() again: the media calls above can take a while, and a close meanwhile has put the volume back
+        if want && !playing && !self.user_paused && !crate::close::closing() {
             s.TryPlayAsync()?.join()?; self.ours_playing = true;
         } else if !want && playing && self.ours_playing && !grace {
             if self.was_playing && !self.pause_on_start {

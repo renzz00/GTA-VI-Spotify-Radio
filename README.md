@@ -8,7 +8,7 @@
 
 <h4 align="center">Your Spotify as a real station on GTA VI's radio wheel, played through the game's own audio</h4>
 
-> **This is a fork of [c4k3ss/GTA-VI-Spotify-Radio](https://github.com/c4k3ss/GTA-VI-Spotify-Radio) v0.3.3** that merges the open pull requests
+> **This is a fork of [c4k3ss/GTA-VI-Spotify-Radio](https://github.com/c4k3ss/GTA-VI-Spotify-Radio) v0.3.4-rc.1** that merges the open pull requests
 > ([#5](https://github.com/c4k3ss/GTA-VI-Spotify-Radio/pull/5) song text on foot, [#15](https://github.com/c4k3ss/GTA-VI-Spotify-Radio/pull/15) Apple Music + controls + audio chain,
 > [#16](https://github.com/c4k3ss/GTA-VI-Spotify-Radio/pull/16) Deezer, [#17](https://github.com/c4k3ss/GTA-VI-Spotify-Radio/pull/17) Spotifast) and adds repeat/shuffle controls with on-screen badges.
 > Credit for those goes to their authors (IsraPerez98, Macovei Tudor, SrCapuchino, iamRJANO) and to c4k3ss for the mod itself.
@@ -66,7 +66,9 @@ And with `album_art = true`, showing the cover of the song:
   folder or through an .asi loader (see Install). [Tested Layers](#tested-layers) lists the ones tried so far.
   The DLL finds the game by its code; on any other game build it logs it and changes nothing.
 * The **Spotify desktop app** (Free or Premium, not the web player), **Spotifast** (`spotifast.exe`), the **Deezer desktop app** or the
-  **Windows Apple Music desktop app** (`AppleMusic.exe`)
+  **Windows Apple Music desktop app** (`AppleMusic.exe`). Spotify needs Settings > Display > "Show desktop overlay
+  when using media keys" on: the mod finds and controls it through Windows' media controls, which that setting
+  turns off.
 * **Windows 11**. Windows 10 is untested: capturing one app's audio needs a recent Windows.
 
 ## Install
@@ -129,14 +131,14 @@ discontinuity de-clicking and an optional car-speaker EQ chain in `vi_radio.toml
 
 ```toml
 [audio]
-bass_boost_db = 2.5     # 95 Hz low-shelf (-12.0 .. +12.0 dB, -3 dB pre-EQ headroom)
+bass_boost_db = 2.5     # 95 Hz low-shelf (-12.0 .. +12.0 dB)
 treble_boost_db = 1.0   # 8 kHz high-shelf (-12.0 .. +12.0 dB)
 stereo_width = 1.05     # Mid/Side stereo width (0.0 = mono, 1.0 = neutral, up to 2.0)
 limiter = true          # soft-knee stereo-linked limiter so boosted bass never clips
 ```
 
-The chain's -3 dB pre-EQ headroom can make the station a little quieter than the game's stations; `volume_db` (see
-above, -20 to +10 dB) raises or lowers the whole station, e.g. `volume_db = 3`.
+The chain keeps the station level with the game's stations (its limiter catches peaks the boosts push over full
+scale); `volume_db` (see above, -20 to +10 dB) raises or lowers the whole station after it.
 
 **Spotify already playing when the game starts:** it is paused once the game world has loaded, so your music only
 plays through the station. To keep it playing on your PC instead, put `pause_on_start = false` in `vi_radio.toml`;
@@ -151,8 +153,8 @@ songs can move on unheard.
 
 **Continuous playback:** with `continuous_playback = true` in `vi_radio.toml`, the station behaves like the game's
 own: once you have tuned to it, Spotify never pauses for you leaving it. It plays on unheard while you're on another
-station or out of the car, and coming back you hear whatever is playing now. When the game exits, Spotify is paused
-(unless it was already playing before the station took it and `pause_on_start = false`). While the game runs,
+station or out of the car, and coming back you hear whatever is playing now. When the game window is closed, Spotify is
+paused (unless it was already playing before the station took it and `pause_on_start = false`). While the game runs,
 Spotify then plays only through the station.
 
 **Album cover:** `album_art = true` in `vi_radio.toml` shows the cover of the song that's playing as the station's icon
@@ -186,26 +188,29 @@ next game start, so no box comes up while you play.
 ## Tested Layers
 
 The runtimes (the compatibility layers that run the Xbox game on PC) all run the same game build, and the mod finds the
-game by its code, so it should work on any of them. Only a real run shows it does, and so far only larp, Larp-More-Better and
-VODKA have been tried.
+game by its code, so it should work on any of them. Only a real run shows it does, and so far only larp, Larp-More-Better,
+VODKA and YOTIKZ have been tried.
 
 | Runtime | Runtime version | Mod version | Result | Report |
 | --- | --- | --- | --- | --- |
 | larp | 1.3.0 | v0.3.2 | Works (short session) | c4k3ss (maintainer) |
 | larp | 1.3.0 | v0.3.1 | Works; can crash the game after a long session (fixed in v0.3.2-rc.1) | c4k3ss (maintainer) |
 | Larp-More-Better | 0.6.2 | v0.3.3-rc.2 | Works; boomboxes and portable radios showed the wrong song name (should be fixed in v0.3.3-rc.3) | [A6uh](../../issues/26) |
-| VODKA | 0.8.1 | v0.3.3-rc.3 | Works; Windows Defender flagged the exit guard on Windows 10 (#30) | [Robberyguy2000](../../issues/30) |
+| VODKA | 0.8.1 | v0.3.4-rc.1 | Works | c4k3ss (maintainer) |
+| VODKA | 0.8.1 | v0.3.3-rc.3 | Works; Windows Defender flagged the exit guard on Windows 10 (#30, fixed in v0.3.4-rc.1) | [Robberyguy2000](../../issues/30) |
 | VODKA | 0.7.6 | v0.3.3-rc.3 | Works | c4k3ss (maintainer) |
 | VODKA | 0.7.0 | v0.3.2 | Works; no song names and a slow first start (fixed in v0.3.3-rc.1), the apartment radio silent (fixed in v0.3.3-rc.3) | [killimren](../../issues/18) |
 | VODKA + VISE | 0.7.0 + VISE 0.5.0 | v0.3.2-rc.4 | Works | c4k3ss (maintainer) |
 | VODKA | 0.6.3 | v0.3.2-rc.2 | Works | c4k3ss (maintainer) |
+| YOTIKZ | 3.1 | v0.3.3 | Works | [yp6brb42vn-web](../../issues/35) |
 
 **Tried it on another runtime, or a newer version of one?** [Send a test report](../../issues/new?template=layer_report.yml)
 with your `vi_radio.log`. A working run helps as much as a broken one. The first report for each runtime or runtime
 version gets a row here, with your GitHub name and a link to your report.
 
-**Linux** (through Wine or Proton): untested, and unlikely to work, since the mod finds Spotify through Windows' own
-media controls and the Windows Spotify app.
+**Linux** (through Proton): this build doesn't work there, since it finds Spotify through Windows' own media controls
+and the Windows Spotify app. A Linux/Proton version lives on the [`linux`](../../tree/linux) branch, made, maintained
+and tested by [vantajem](../../issues/21). We can't test it ourselves.
 
 ## What It Touches
 
@@ -213,9 +218,14 @@ media controls and the Windows Spotify app.
   the dance, and the audio of that one station. No game file is changed, and nothing is left behind when the game
   closes.
 * **Spotify's volume in the Windows volume mixer**: while the station plays, Spotify's own output is turned down to
-  -80 dB, so you only hear it through the game, and it is put back when you tune away or close the game. The old
-  volume is kept in `vi_radio_spotify_volume.txt` until then, so after a crash the next start puts it back (or raise
-  Spotify in the volume mixer yourself).
+  -80 dB, so you only hear it through the game, and it is put back when you tune away or close the game window. The old
+  volume is kept in `vi_radio_spotify_volume.txt` until then. If the game ends any other way (a crash, "End process", a
+  restart from the game's own menu), or Spotify has no sound output at that moment, the next game start puts it back (or
+  raise Spotify in the volume mixer yourself).
+* **The game window's messages**: it watches the thread that owns the game window for the window being closed
+  (two Windows message hooks on that one thread; nothing in other programs). While Spotify is turned down, the close
+  waits about half a second, so Spotify can be paused and get its volume back first. A console handler does the same
+  when the console the game was started from is closed or gets Ctrl+C.
 * **Spotify's sound**: it records what Spotify plays, using Windows' per-app audio capture (Spotify's own process only,
   never your microphone or any other app), to play it through the station and to follow its beat for the dancing. Some
   antivirus programs, Kaspersky for one, count any audio recording as microphone access, so they may ask whether the
