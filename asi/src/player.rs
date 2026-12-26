@@ -265,6 +265,8 @@ pub struct AudioSession {
     pub peak: f32,
     pub session_id: String,
     pub volume: ISimpleAudioVolume,
+    /// Windows' endpoint id of the output device it is on
+    pub dev: String,
 }
 
 /// Target process to capture with WASAPI process loopback (`beat.rs`).
@@ -366,6 +368,8 @@ unsafe fn audio_sessions_with_pids(player: Player, pid_map: &HashMap<u32, String
     let tree = if player == Player::Spotifast { process_tree(player.exe_name()) } else { HashSet::new() };
     for i in 0..col.GetCount().unwrap_or(0) {
         let Ok(dev) = col.Item(i) else { continue };
+        let Ok(id) = dev.GetId() else { continue };
+        let dev_id = take_pwstr(Ok(id));
         let Ok(mgr) = dev.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else { continue };
         let Ok(se) = mgr.GetSessionEnumerator() else { continue };
         let mut raw = Vec::new();
@@ -390,8 +394,11 @@ unsafe fn audio_sessions_with_pids(player: Player, pid_map: &HashMap<u32, String
                 .ok()
                 .and_then(|m| m.GetPeakValue().ok())
                 .unwrap_or(0.0);
-            let direct = session_matches_player(player, &exe, &session_id, &instance_id, &display_name, &icon_path)
+            #[allow(unused_mut)]
+            let mut direct = session_matches_player(player, &exe, &session_id, &instance_id, &display_name, &icon_path)
                 || (pid != 0 && tree.contains(&pid));
+            #[cfg(test)]
+            if let Some(stand_in) = crate::inject::stand_in() { direct = pid == stand_in; }
             if direct && group != zero_guid && !matched_groups.contains(&group) {
                 matched_groups.push(group);
             }
@@ -415,6 +422,7 @@ unsafe fn audio_sessions_with_pids(player: Player, pid_map: &HashMap<u32, String
                     peak: r.peak,
                     session_id: r.session_id,
                     volume: r.volume,
+                    dev: dev_id.clone(),
                 });
             }
         }

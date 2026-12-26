@@ -8,14 +8,14 @@
 
 <h4 align="center">Your Spotify as a real station on GTA VI's radio wheel, played through the game's own audio</h4>
 
-> **This is a fork of [c4k3ss/GTA-VI-Spotify-Radio](https://github.com/c4k3ss/GTA-VI-Spotify-Radio) v0.3.4-rc.1** that merges the open pull requests
+> **This is a fork of [c4k3ss/GTA-VI-Spotify-Radio](https://github.com/c4k3ss/GTA-VI-Spotify-Radio) v0.3.5-rc.1** that merges the open pull requests
 > ([#5](https://github.com/c4k3ss/GTA-VI-Spotify-Radio/pull/5) song text on foot, [#15](https://github.com/c4k3ss/GTA-VI-Spotify-Radio/pull/15) Apple Music + controls + audio chain,
 > [#16](https://github.com/c4k3ss/GTA-VI-Spotify-Radio/pull/16) Deezer, [#17](https://github.com/c4k3ss/GTA-VI-Spotify-Radio/pull/17) Spotifast) and adds repeat/shuffle controls with on-screen badges.
 > Credit for those goes to their authors (IsraPerez98, Macovei Tudor, SrCapuchino, iamRJANO) and to c4k3ss for the mod itself.
 > Not tested by upstream; **auto-update is off by default here** (upstream's releases would replace this build), so update by hand.
 > Issues with this fork belong here, not upstream.
 >
-> What else this fork (version `0.3.3-fork`) changes:
+> What else this fork (version `0.3.5-rc.1-fork`) changes:
 > * **Players:** Spotify, Spotifast, Apple Music and Deezer; `player = "auto"` follows the one that plays (Spotify, then
 >   Spotifast, then Apple Music, then Deezer when several do). Spotifast's audio is captured from its whole process tree.
 > * **Controls:** next, previous, play/pause, shuffle and repeat from the controller and the keyboard, with repeat and
@@ -24,7 +24,7 @@
 >   off), and `volume_db` applies after the chain's limiter, so raising it is not squashed back down.
 > * **Smooth capture:** the look for players and audio sessions runs off the capture thread and process lists are
 >   cached for a second; on slow PCs it used to starve the capture (stutter, gaps, static).
-> * **Upstream v0.3.4-rc.1** (volume back when the game window closes, the fix for music cutting out #32, players
+> * **Upstream up to v0.3.5-rc.1** (volume kept per sound device, for every player; all artists with the game in front; user name kept out of the log; hooks for runtimes that load the game at the top of memory; volume back when the game window closes, the fix for music cutting out #32, players
 >   without a Windows media session left alone #30), made to work with every player.
 > * **The log** says when Spotifast's own volume is under 100%, and every 30 s gives the station's output level
 >   (`out ... dBFS RMS, peak ... dBFS`) and how often the limiter acts.
@@ -92,10 +92,16 @@ And with `album_art = true`, showing the cover of the song:
 2. Close the game.
 3. Copy `vi_radio.asi` into the folder your runtime loads .asi files from:
    * **A runtime with its own `mods` folder**: that folder (make it if it isn't there).
+     With America's Launcher, VODKA's is `<game folder>\Runners\sources\vodka\target\release\mods`, not
+     `%LOCALAPPDATA%\larp\mods` (its **System > Logs** shows the folder in the "mod loaded" lines).
    * **Other runtimes** (see [Tested Layers](#tested-layers)): an .asi loader such as [VISE](https://github.com/letilav0/VISE) (its `plugins\`
      folder) or [ViceASI](https://github.com/PEVsufferer/ViceASI) (its own folder, `plugins\` or `scripts\`).
    An older install as `vi_radio.dll` keeps working and updating; delete it if you switch to the .asi.
 4. Start the game, get in a car, open the radio wheel and pick **Spotify**. Spotify can be opened before or after.
+
+Close the game window (its X or Alt+F4): Spotify then gets its volume back at once. After a crash, a forced end of the
+process, or the game ending or restarting itself from its own menu, Spotify stays turned down until the next game
+start; raise it in Windows' volume mixer meanwhile.
 
 Settings go in a `vi_radio.toml` text file next to `vi_radio.asi`, one per line, e.g. `album_art = true`. All are
 optional; the ones below are explained where they matter.
@@ -196,7 +202,7 @@ never replaced. Two settings in `vi_radio.toml` choose what happens:
 A version that was only just installed checks for updates once it has run a minute instead; then `ask` waits for the
 next game start, so no box comes up while you play.
 
-In this fork the updater never replaces the build, whatever these say: its version, `0.3.3-fork`, is not one the
+In this fork the updater never replaces the build, whatever these say: its version, `0.3.5-rc.1-fork`, is not one the
 updater compares, so no upstream release counts as newer. Update by hand from this fork's releases.
 
 **Uninstall:** delete `vi_radio.asi`, any optional `icon_rgba.bin`, and the `vi_radio*` files it wrote next to them.
@@ -207,14 +213,18 @@ updater compares, so no upstream release counts as newer. Update by hand from th
 ## Tested Layers
 
 The runtimes (the compatibility layers that run the Xbox game on PC) all run the same game build, and the mod finds the
-game by its code, so it should work on any of them. Only a real run shows it does, and so far only larp, Larp-More-Better,
-VODKA and YOTIKZ have been tried.
+game by its code, so it should work on any of them. Only a real run shows it does, and so far only Darner, larp,
+Larp-More-Better, VODKA and YOTIKZ have been tried.
 
 | Runtime | Runtime version | Mod version | Result | Report |
 | --- | --- | --- | --- | --- |
+| Darner | 2026.12.24.02 Native | v0.3.4 | Works; controller skips tested with a DualShock 4 over Bluetooth | [A6uh](../../issues/46) |
 | larp | 1.3.0 | v0.3.2 | Works (short session) | c4k3ss (maintainer) |
 | larp | 1.3.0 | v0.3.1 | Works; can crash the game after a long session (fixed in v0.3.2-rc.1) | c4k3ss (maintainer) |
+| Larp-More-Better | 0.8.1 | v0.3.3 | Works | [hoeangg](../../issues/41) |
 | Larp-More-Better | 0.6.2 | v0.3.3-rc.2 | Works; boomboxes and portable radios showed the wrong song name (should be fixed in v0.3.3-rc.3) | [A6uh](../../issues/26) |
+| VODKA | 0.9.1 | v0.3.4-rc.2 | Works | c4k3ss (maintainer) |
+| VODKA | 0.9.0 | v0.3.4-rc.2 | Works | c4k3ss (maintainer) |
 | VODKA | 0.8.1 | v0.3.4-rc.1 | Works | c4k3ss (maintainer) |
 | VODKA | 0.8.1 | v0.3.3-rc.3 | Works; Windows Defender flagged the exit guard on Windows 10 (#30, fixed in v0.3.4-rc.1) | [Robberyguy2000](../../issues/30) |
 | VODKA | 0.7.6 | v0.3.3-rc.3 | Works | c4k3ss (maintainer) |
@@ -238,9 +248,11 @@ and tested by [vantajem](../../issues/21). We can't test it ourselves.
   closes.
 * **Spotify's volume in the Windows volume mixer**: while the station plays, Spotify's own output is turned down to
   -80 dB, so you only hear it through the game, and it is put back when you tune away or close the game window. The old
-  volume is kept in `vi_radio_spotify_volume.txt` until then. If the game ends any other way (a crash, "End process", a
-  restart from the game's own menu), or Spotify has no sound output at that moment, the next game start puts it back (or
-  raise Spotify in the volume mixer yourself).
+  volume is kept in `vi_radio_spotify_volume.txt` until then. Windows keeps that volume per sound device, so only the
+  device Spotify plays on is turned down, and `vi_radio_spotify_devices.txt` lists it until its volume is back. That
+  works for a headset that was switched off meanwhile too: it has its old volume when it is back. If the game ends any
+  other way (a crash, a forced end of the process, the game ending or restarting itself), or Spotify has no
+  sound output at that moment, the next game start puts it back (or raise Spotify in the volume mixer yourself).
 * **The game window's messages**: it watches the thread that owns the game window for the window being closed
   (two Windows message hooks on that one thread; nothing in other programs). While Spotify is turned down, the close
   waits about half a second, so Spotify can be paused and get its volume back first. A console handler does the same
@@ -279,7 +291,7 @@ and tested by [vantajem](../../issues/21). We can't test it ourselves.
 * **A message box**, only with `auto_update = ask` (or `auto_update_rc = ask`) and only when an update is out: it
   asks at game start whether to update, and says when the update is in place.
 * **Files next to the DLL**: `vi_radio.log` (what it did; look here if something is off), `vi_radio_state.json`,
-  `vi_radio_spotify_volume.txt`, `vi_radio_loudness.txt` (local files measured); after an update `vi_radio.asi.old` and `vi_radio_update.txt` for a while.
+  `vi_radio_spotify_volume.txt`, `vi_radio_spotify_devices.txt`, `vi_radio_loudness.txt` (local files measured); after an update `vi_radio.asi.old` and `vi_radio_update.txt` for a while.
 
 ## How It Works
 
